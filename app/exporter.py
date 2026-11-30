@@ -80,10 +80,7 @@ def meeting_docx(m: dict, with_transcript: bool = True) -> bytes:
         doc.add_heading("待办", level=1)
         for t in todos:
             doc.add_paragraph(t, style="List Number")
-    if not with_transcript:
-        doc.add_heading("原文", level=1)
-        doc.add_paragraph("（会议原文只有管理员能看，导出不包含原文）").runs[0].italic = True
-    else:
+    if with_transcript:   # 看不到原文的人导出时整段不出现，也不做任何提示（用户 2026-11-29 要求）
         _transcript(doc, m)
     foot = doc.add_paragraph("导出自 AI听记 · 公司内部资料，请勿外传")
     foot.alignment = WD_ALIGN_PARAGRAPH.CENTER
