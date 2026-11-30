@@ -298,7 +298,8 @@
       <div class="facts"><span><b>时间</b>${esc(m.start_time || "日期不详")}</span>${m.creator ? `<span><b>创建人</b>${esc(m.creator)}</span>` : ""}${m.org === "历史文件夹" ? `<span><b>来源</b>历史文件夹</span>` : ""}${m.duration ? `<span><b>时长</b>${fmtDur(m.duration)}</span>` : ""}<span><b>主体</b>${esc(m.entity || "—")}</span></div>
       <div class="tags" style="margin-top:8px">${(m.folders || []).map(folderTag).join("")}${m.mtype && m.mtype !== "其他" ? `<span class="tag">${esc(m.mtype)}</span>` : ""}${m.sensitive ? `<span class="tag bad">敏感</span>` : ""}${m.status === "pending" ? `<span class="tag warn">待确认</span>` : ""}${m.keywords ? m.keywords.split(/[,，、]/).slice(0, 8).map((k) => `<span class="tag ok">${esc(k.trim())}</span>`).join("") : ""}</div>`;
     if (S.me.is_admin) h += classifyBox(m);
-    h += `<div class="tabs"><button data-t="summary" class="${S.tab === "summary" ? "on" : ""}">摘要</button><button data-t="transcript" class="${S.tab === "transcript" ? "on" : ""}">原文</button><button data-t="todos" class="${S.tab === "todos" ? "on" : ""}">待办${todos.length ? ` (${todos.length})` : ""}</button>${(S.docMats || []).length ? `<button data-t="mats" class="${S.tab === "mats" ? "on" : ""}">材料 (${S.docMats.length})</button>` : ""}</div>`;
+    if (m.transcript_hidden && S.tab === "transcript") S.tab = "summary";
+    h += `<div class="tabs"><button data-t="summary" class="${S.tab === "summary" ? "on" : ""}">摘要</button>${m.transcript_hidden ? "" : `<button data-t="transcript" class="${S.tab === "transcript" ? "on" : ""}">原文</button>`}<button data-t="todos" class="${S.tab === "todos" ? "on" : ""}">待办${todos.length ? ` (${todos.length})` : ""}</button>${(S.docMats || []).length ? `<button data-t="mats" class="${S.tab === "mats" ? "on" : ""}">材料 (${S.docMats.length})</button>` : ""}</div>`;
     if (S.tab === "summary") h += m.summary ? `<div class="md">${mark(md(m.summary))}</div>` : `<div class="muted">这场会没有 AI 摘要，可以看原文。</div>`;
     if (S.tab === "transcript") {
       if (m.truncated) h += `<div class="notice warn">${m.org === "历史文件夹" ? "这份原文在以前整理的 Word 里就只保存了一部分，后半段缺失。" : "原文太长，钉钉导出的 Excel 只保存了前 32,767 个字，后半段缺失。"}</div>`;
@@ -432,7 +433,7 @@
       <div style="display:flex;gap:6px"><a class="btn sm" href="${exportUrl({ ids: m.id })}">导出 Word</a><button class="btn sm" data-a="0">关闭</button></div></div>
       ${s.text ? `<div class="notice info">引用的这段（${s.kind === "summary" ? "摘要" : "原文"}）：${esc(plain(s.text).slice(0, 300))}${s.text.length > 300 ? "…" : ""}</div>` : ""}
       ${mats.length ? `<div class="dm-mats">材料：${mats.map((x) => `<a class="lk" data-mat="${x.id}">${esc(x.filename)}</a>`).join("　")}</div>` : ""}
-      <div class="tabs"><button data-t="summary" class="${s.kind === "summary" ? "on" : ""}">摘要</button><button data-t="transcript" class="${s.kind !== "summary" ? "on" : ""}">原文</button></div><div id="dmBody"></div></div>`;
+      <div class="tabs"><button data-t="summary" class="${s.kind === "summary" || m.transcript_hidden ? "on" : ""}">摘要</button>${m.transcript_hidden ? "" : `<button data-t="transcript" class="${s.kind !== "summary" ? "on" : ""}">原文</button>`}</div><div id="dmBody"></div></div>`;
     box.hidden = false;
     const show = (k) => {
       $$(".doc-modal .tabs button").forEach((b) => b.classList.toggle("on", b.dataset.t === k));
@@ -443,7 +444,7 @@
     };
     $$(".doc-modal .tabs button").forEach((b) => b.onclick = () => show(b.dataset.t));
     $$(".dm-mats [data-mat]").forEach((a) => a.onclick = () => openMaterial(+a.dataset.mat));
-    show(s.kind === "summary" ? "summary" : "transcript");
+    show(s.kind === "summary" || m.transcript_hidden ? "summary" : "transcript");
     box.onclick = (e) => { if (e.target.dataset.a === "0" || e.target === box) box.hidden = true; };
   }
 
@@ -1031,7 +1032,15 @@
     const el = $("#adm");
     el.innerHTML = `<div class="card"><h3>人员权限</h3>
       <p class="desc">谁能打开这个应用，在<b>企业中台</b>里设置（应用的可见范围：董事局 + 你指定的部门负责人）。打开以后能看什么按下面的规则：<br>
-      · 中台「组织」里映射为<b>董事局</b>的人：全部可见<br>· 其他人：只看「研发市场销售」<br>· 需要例外时，在这里单独改。名单是打开过本应用的人。</p><div id="mem" class="muted">加载中…</div></div>`;
+      · 中台「组织」里映射为<b>董事局</b>的人：全部可见<br>· 其他人：只看「研发市场销售」<br>· 需要例外时，在这里单独改。名单是打开过本应用的人。</p><div id="mem" class="muted">加载中…</div></div>
+      <div class="card"><h3>会议原文谁能看</h3><p class="desc">会议原文（逐字稿）里常有对同事的评价、气话和私事，被不该看的人看到可能伤害员工。看不到原文的人：会议里只有摘要和待办，导出 Word 不带原文，搜索不搜原文，提问也不用原文（只用摘要和会议材料）。驾驶舱、周报月报本来就只用整理后的结论，不受影响。</p>
+      <div id="trScope" class="muted">加载中…</div></div>`;
+    api("api/admin/transcript-scope").then((r) => {
+      const box = $("#trScope");
+      const draw = (cur) => { box.innerHTML = Object.entries(r.options).map(([k, n]) => `<label class="radio"><input type="radio" name="trs" value="${k}" ${cur === k ? "checked" : ""}> ${n}${k === "admin" ? "（默认）" : ""}</label>`).join(""); 
+        $$("input[name=trs]", box).forEach((i) => i.onchange = async () => { try { const x = await api("api/admin/transcript-scope", { method: "PUT", json: { scope: i.value } }); draw(x.scope); toast("已保存：原文" + r.options[x.scope] + "能看"); } catch (e) { toast(e.message, true); } }); };
+      draw(r.scope);
+    }).catch((e) => { $("#trScope").textContent = e.message; });
     const draw = (r) => {
       $("#mem").innerHTML = `<table class="grid"><tr><th>姓名</th><th>中台部门</th><th>现在能看</th><th>单独设置</th><th>最近打开</th></tr>${r.items.map((m) => `<tr>
         <td>${esc(m.name)}${m.user_id === S.me.id ? ` <span class="tag">我</span>` : ""}</td><td>${esc(m.dept === "board" ? "董事局" : m.dept || "—")}</td>

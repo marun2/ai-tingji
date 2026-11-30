@@ -82,6 +82,24 @@ def meeting_filter(u: dict, alias: str = "m") -> tuple[str, list]:
     return "1 = 0", []
 
 
+# 会议原文（逐字稿）谁能看。2026-11-29 老板提出：原文里有对同事的评价、气话、私事，被董事长看到可能伤害员工。
+# 用户决定“先不让看原文”：默认只有管理员能看；管理员可在「人员权限」里改成“董事局和管理员”或“所有能看这场会的人”。
+# 看不到原文的人：会议详情没有原文、导出 Word 不带原文、搜索不搜原文、提问不用原文段落
+TRANSCRIPT_SCOPES = {"admin": "只有管理员", "board": "董事局和管理员", "all": "所有能看这场会的人"}
+
+
+def transcript_scope() -> str:
+    r = db.q1("SELECT v FROM setting WHERE k = 'transcript_scope'")
+    return r["v"] if r and r["v"] in TRANSCRIPT_SCOPES else "admin"
+
+
+def can_see_transcript(u: dict) -> bool:
+    if u.get("is_admin"):
+        return True
+    sc = transcript_scope()
+    return sc == "all" or (sc == "board" and u.get("see_all"))
+
+
 def can_view(u: dict, meeting_id: int) -> bool:
     cond, params = meeting_filter(u)
     return bool(db.q1(f"SELECT 1 FROM meeting m WHERE m.id = ? AND {cond}", (meeting_id, *params)))

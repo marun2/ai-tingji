@@ -55,7 +55,7 @@ def _md(doc, text):
         _inline(doc.add_paragraph(), s)
 
 
-def meeting_docx(m: dict) -> bytes:
+def meeting_docx(m: dict, with_transcript: bool = True) -> bytes:
     doc = Document()
     _font(doc)
     doc.add_heading(m["title"], level=0)
@@ -80,6 +80,21 @@ def meeting_docx(m: dict) -> bytes:
         doc.add_heading("待办", level=1)
         for t in todos:
             doc.add_paragraph(t, style="List Number")
+    if not with_transcript:
+        doc.add_heading("原文", level=1)
+        doc.add_paragraph("（会议原文只有管理员能看，导出不包含原文）").runs[0].italic = True
+    else:
+        _transcript(doc, m)
+    foot = doc.add_paragraph("导出自 AI听记 · 公司内部资料，请勿外传")
+    foot.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    for r in foot.runs:
+        r.font.size = Pt(8); r.font.color.rgb = RGBColor(0x9C, 0xA3, 0xAF)
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def _transcript(doc, m):
     doc.add_heading("原文", level=1)
     if m.get("truncated"):
         doc.add_paragraph("（原文不完整：后半段在导出来源里已缺失）").runs[0].italic = True
@@ -93,13 +108,6 @@ def meeting_docx(m: dict) -> bytes:
             p.add_run(mm[2])
         else:
             p.add_run(line)
-    foot = doc.add_paragraph("导出自 AI听记 · 公司内部资料，请勿外传")
-    foot.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    for r in foot.runs:
-        r.font.size = Pt(8); r.font.color.rgb = RGBColor(0x9C, 0xA3, 0xAF)
-    buf = io.BytesIO()
-    doc.save(buf)
-    return buf.getvalue()
 
 
 def safe(name: str, n: int = 60) -> str:
@@ -142,9 +150,10 @@ def export(u: dict, ids: list[int] | None = None, folder: str = "", month: str =
     if len(allowed) > MAX_MEETINGS:
         raise ValueError(f"一次最多导出 {MAX_MEETINGS} 场，请按月份分开导出")
     ms = _load(allowed)
+    tr = access.can_see_transcript(u)
     if len(ms) == 1:
         m = ms[0]
-        return f"{(m['start_time'] or '')[:10]} {safe(m['title'])}.docx".strip(), meeting_docx(m), 1
+        return f"{(m['start_time'] or '')[:10]} {safe(m['title'])}.docx".strip(), meeting_docx(m, tr), 1
     buf = io.BytesIO()
     used = set()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
@@ -156,6 +165,6 @@ def export(u: dict, ids: list[int] | None = None, folder: str = "", month: str =
             while n in used:
                 n = f"{name}（{k}）"; k += 1
             used.add(n)
-            z.writestr(n + ".docx", meeting_docx(m))
+            z.writestr(n + ".docx", meeting_docx(m, tr))
     label = safe(folder or "选中的会议") + (f"-{month}" if month and month != "unknown" else "")
     return f"AI听记-{label}.zip", buf.getvalue(), len(ms)

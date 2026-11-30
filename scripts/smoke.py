@@ -280,8 +280,30 @@ def main():
     except RuntimeError:
         check(True, "没有会议的期不生成")
 
+    print("会议原文谁能看（默认只有管理员）")
+    from app import main as _main, qa as _qa
+    admin_u = {**board, "id": "z", "is_admin": True, "role": "admin"}
+    with db.tx() as c:
+        c.execute("UPDATE meeting SET transcript = ? WHERE id = ?", ("这一段只在原文里出现：独角兽暗号XQ", m_biz))
+        c.execute("INSERT INTO chunk (meeting_id, kind, seq, text) VALUES (?, 'transcript', 99, ?)", (m_biz, "原文 独角兽暗号XQ"))
+    d_board, d_admin = _main._detail(board, m_biz), _main._detail(admin_u, m_biz)
+    check(d_board["transcript"] is None and d_board["transcript_hidden"] and "独角兽" in d_admin["transcript"], "董事局默认看不到原文，管理员能看")
+    check(not _main._search(board, "独角兽暗号XQ", "")["items"] and _main._search(admin_u, "独角兽暗号XQ", "")["items"], "看不到原文的人搜不到只在原文里的内容")
+    qq = {"keywords": ["独角兽暗号XQ"], "rewrite": "x", "date_from": None, "date_to": None}
+    check(not any(h["kind"] == "transcript" for h in _qa.retrieve(board, "独角兽暗号XQ", "", qq)) and any(h["kind"] == "transcript" for h in _qa.retrieve(admin_u, "独角兽暗号XQ", "", qq)), "提问时看不到原文的人不用原文段落")
+    from app import exporter as _ex
+    import io as _io, zipfile as _zf
+    from docx import Document as _Doc
+    _n, data_b, _k = _ex.export(board, [m_biz])
+    check("独角兽" not in "\n".join(p.text for p in _Doc(_io.BytesIO(data_b)).paragraphs), "看不到原文的人导出 Word 不带原文")
+    with db.tx() as c:
+        c.execute("INSERT INTO setting (k, v) VALUES ('transcript_scope', 'board')")
+    check(_main._detail(board, m_biz)["transcript"] and _main._detail(lead, m_biz).get("transcript_hidden"), "改成“董事局和管理员”后董事局能看、负责人仍看不到")
+    with db.tx() as c:
+        c.execute("DELETE FROM setting WHERE k = 'transcript_scope'")
+
     print("会议材料（PDF）")
-    from app import materials, qa as _qa
+    from app import materials
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
     from _testpdf import text_pdf
     pdf1 = pathlib.Path(TMP) / "u1.pdf"

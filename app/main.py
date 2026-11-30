@@ -63,6 +63,23 @@ async def me(req):
     return ok({**u, "folders": access.folders_for(u), "llm": llm.configured() if u["is_admin"] else None})
 
 
+async def transcript_scope(req):
+    """会议原文谁能看（管理员设置）"""
+    u = await run(user, req)
+    access.require_admin(u)
+    if req.method == "PUT":
+        v = (await body(req)).get("scope")
+        if v not in access.TRANSCRIPT_SCOPES:
+            raise HTTPException(400, "选项不对")
+        def save():
+            with db.tx() as c:
+                c.execute("DELETE FROM setting WHERE k = 'transcript_scope'")
+                c.execute("INSERT INTO setting (k, v) VALUES ('transcript_scope', ?)", (v,))
+        await run(save)
+        audit(u, "会议原文可见范围", access.TRANSCRIPT_SCOPES[v])
+    return ok({"scope": await run(access.transcript_scope), "options": access.TRANSCRIPT_SCOPES})
+
+
 async def status(req):
     """左侧栏的“数据情况”：最新一场会的日期（按权限）、最近导入是几天前、待确认几场（只给能看的人）"""
     u = await run(user, req)
@@ -165,6 +182,9 @@ def _detail(u, mid):
     if not u["see_all"]:
         for k in ("reason", "confidence", "classified_by", "org"):
             m.pop(k, None)
+    if not access.can_see_transcript(u):
+        m["transcript"] = None
+        m["transcript_hidden"] = True
     return m
 
 
@@ -238,10 +258,14 @@ def _search(u, qtext, folder):
     cond, params = access.meeting_filter(u)
     where, args = [cond], list(params)
     groups = [synonyms.expand(t) for t in terms]     # 同义写法（语音识别错写）一起搜
+    see_tr = access.can_see_transcript(u)
     for g in groups:
-        where.append("(" + " OR ".join("(m.title LIKE ? OR m.keywords LIKE ? OR m.summary LIKE ? OR m.transcript LIKE ? OR m.creator LIKE ?)" for _ in g) + ")")
+        if see_tr:
+            where.append("(" + " OR ".join("(m.title LIKE ? OR m.keywords LIKE ? OR m.summary LIKE ? OR m.transcript LIKE ? OR m.creator LIKE ?)" for _ in g) + ")")
+        else:   # 看不到原文的人不搜原文
+            where.append("(" + " OR ".join("(m.title LIKE ? OR m.keywords LIKE ? OR m.summary LIKE ? OR m.creator LIKE ?)" for _ in g) + ")")
         for t in g:
-            args += [f"%{t}%"] * 5
+            args += [f"%{t}%"] * (5 if see_tr else 4)
     if folder:
         if folder not in access.folders_for(u):
             raise HTTPException(403, "没有这个文件夹的权限")
@@ -251,6 +275,8 @@ def _search(u, qtext, folder):
     rows = db.q(f"SELECT {LIST_COLS}, m.summary, m.transcript FROM meeting m WHERE {w} ORDER BY m.start_time DESC LIMIT 100", args)
     terms = [f for g in groups for f in g]
     for r in rows:
+        if not see_tr:
+            r["transcript"] = ""
         hit_title = all(any(f in r["title"] for f in g) for g in groups)
         r["snippet"] = _snippet(r["summary"] or "", terms) or _snippet(r["transcript"] or "", terms)
         r["where"] = "标题" if hit_title else ("摘要" if _snippet(r["summary"] or "", terms) else "原文")
@@ -455,7 +481,7 @@ async def export_api(req):
     p = req.query_params
     ids = [int(x) for x in (p.get("ids") or "").split(",") if x.strip().isdigit()]
     try:
-        name, data, n = await run(exporter.export, u, ids, p.get("folder") or "", p.get("month") or "")
+        name, data, n = await run(exporter.export, u, ids, p.get("folder") or "", p.get("month") or "")  # 看不到原文的人导出也不带原文
     except PermissionError as e:
         raise HTTPException(403, str(e))
     except ValueError as e:
@@ -858,6 +884,7 @@ routes = [
     Route("/api/materials/{id:int}/file", mat_file),
     Route("/api/meetings/{id:int}/materials", meeting_materials),
     Route("/api/status", status),
+    Route("/api/admin/transcript-scope", transcript_scope, methods=["GET", "PUT"]),
     Route("/api/tree", tree),
     Route("/api/meetings", meetings),
     Route("/api/meetings/confirm", confirm_batch, methods=["POST"]),

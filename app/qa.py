@@ -69,14 +69,15 @@ def _scope_sql(u: dict, folder: str, q: dict) -> tuple[str, list]:
     return " AND ".join(where), args
 
 
-def _keyword_hits(w: str, args: list, kws: list[str]) -> dict[int, float]:
+def _keyword_hits(w: str, args: list, kws: list[str], no_transcript: bool = False) -> dict[int, float]:
     if not kws:
         return {}
     from . import synonyms
     groups = [synonyms.expand(k) for k in kws]          # 每个词连同它的同义写法（语音识别错写）一起找
     forms = [f for g in groups for f in g][:40]
     like = " OR ".join("c.text LIKE ?" for _ in forms)
-    rows = db.q(f"SELECT c.id, c.kind, c.text FROM chunk c JOIN meeting m ON m.id = c.meeting_id WHERE {w} AND ({like}) LIMIT 1500",
+    tr = " AND c.kind <> 'transcript'" if no_transcript else ""
+    rows = db.q(f"SELECT c.id, c.kind, c.text FROM chunk c JOIN meeting m ON m.id = c.meeting_id WHERE {w}{tr} AND ({like}) LIMIT 1500",
                 (*args, *[f"%{k}%" for k in forms]))
     sc = {}
     for r in rows:
@@ -111,7 +112,8 @@ def _material_hits(mids: list[int], kws: list[str]) -> dict[int, float]:
 def retrieve(u: dict, question: str, folder: str, q: dict) -> list[dict]:
     from . import materials
     w, args = _scope_sql(u, folder, q)
-    kw = _keyword_hits(w, args, q["keywords"])
+    no_tr = not access.can_see_transcript(u)    # 看不到原文的人，提问也不用原文段落
+    kw = _keyword_hits(w, args, q["keywords"], no_tr)
     mat_ids = materials.visible_ids(u, folder, q.get("date_from") or "", q.get("date_to") or "")
     kw.update(_material_hits(mat_ids, q["keywords"]))
     vec = []
@@ -120,9 +122,13 @@ def retrieve(u: dict, question: str, folder: str, q: dict) -> list[dict]:
         if allowed:
             try:
                 qv = embed.embed([q["rewrite"] or question], query=True)[0]
-                vec = embed.search(qv, allowed, top=60)
+                vec = embed.search(qv, allowed, top=150 if no_tr else 60)   # 去掉原文段落后要多取一些
             except Exception as e:  # noqa: BLE001
                 print("向量检索失败：", e, flush=True)
+    if no_tr and vec:   # 先把原文段落去掉再融合，免得占掉名额
+        vids = [cid for cid, _s in vec]
+        tr_ids = {r["id"] for r in db.q(f"SELECT id FROM chunk WHERE kind = 'transcript' AND id IN ({','.join('?' for _ in vids)})", vids)}
+        vec = [x for x in vec if x[0] not in tr_ids]
     # 两路结果按名次融合（RRF）
     fused: dict[int, float] = {}
     for rank, (cid, _s) in enumerate(sorted(kw.items(), key=lambda x: -x[1])[:60]):
@@ -139,6 +145,8 @@ def retrieve(u: dict, question: str, folder: str, q: dict) -> list[dict]:
                   f"JOIN material mt ON mt.id = -c.meeting_id WHERE c.meeting_id < 0 AND c.id IN ({','.join('?' for _ in ids)})", ids):
         if -r["meeting_id"] in mat_ids:
             rows[r["id"]] = r
+    if no_tr:
+        rows = {k: v for k, v in rows.items() if v["kind"] != "transcript"}
     out, per, chars = [], {}, 0
     for cid in ids:
         r = rows.get(cid)
