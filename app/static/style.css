@@ -695,3 +695,15 @@ select.role, .form-row input { border-color: var(--line-strong); border-radius: 
 .fm .meta { flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
 .fm .meta span:last-child { overflow: hidden; text-overflow: ellipsis; }
 .radio { display: flex; align-items: center; gap: 6px; font-size: 13.5px; padding: 5px 0; cursor: pointer; }
+
+/* 会议档案三栏可拖动调宽（2026-12-17） */
+.kb { position: relative; }
+@media (min-width: 801px) {
+  .kb { grid-template-columns: var(--kb-tree, 250px) var(--kb-list, 380px) minmax(320px, 1fr) !important; }
+}
+.kb-rs { position: absolute; top: 0; bottom: 0; width: 7px; cursor: col-resize; z-index: 6; touch-action: none; }
+.kb-rs::after { content: ""; position: absolute; left: 3px; top: 0; bottom: 0; width: 1px; background: transparent; transition: background .15s; }
+.kb-rs:hover::after, .kb-rs.on::after { background: #4f63d9; width: 2px; left: 2px; }
+body.resizing { cursor: col-resize; user-select: none; }
+body.resizing iframe, body.resizing img { pointer-events: none; }
+@media (max-width: 800px) { .kb-rs { display: none; } }

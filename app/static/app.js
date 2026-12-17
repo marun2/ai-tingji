@@ -131,9 +131,42 @@
     if (view === "admin") renderAdmin(); else if (view === "ask") renderAsk(); else if (view === "reports") renderReports(); else if (view === "insight") renderInsight(); else renderKb();
   }
 
+  // ------------------------------------------------------------ 会议档案三栏可拖动调宽（2026-12-17 用户要求，右边会议内容太窄）
+  // 宽度记在自己的浏览器里（tj.kbw），双击分隔线恢复默认
+  const KBW_DEF = { tree: 250, list: 380 }, KBW_MIN = { tree: 160, list: 240 }, KBW_MAX = { tree: 420, list: 720 };
+  const kbw = (() => { try { return { ...KBW_DEF, ...JSON.parse(localStorage.getItem("tj.kbw") || "{}") }; } catch (e) { return { ...KBW_DEF }; } })();
+  function kbApply() {
+    const kb = $("#kb"); if (!kb) return;
+    kb.style.setProperty("--kb-tree", kbw.tree + "px"); kb.style.setProperty("--kb-list", kbw.list + "px");
+    const rs = $$(".kb-rs", kb);
+    if (rs[0]) rs[0].style.left = (kbw.tree - 3) + "px";
+    if (rs[1]) rs[1].style.left = (kbw.tree + kbw.list - 3) + "px";
+  }
+  function kbResizers() {
+    kbApply();
+    $$("#kb .kb-rs").forEach((h) => {
+      const key = h.dataset.rs;
+      h.ondblclick = () => { kbw[key] = KBW_DEF[key]; kbApply(); try { localStorage.setItem("tj.kbw", JSON.stringify(kbw)); } catch (e) { /* 忽略 */ } };
+      h.onpointerdown = (e) => {
+        e.preventDefault(); h.setPointerCapture(e.pointerId); h.classList.add("on"); document.body.classList.add("resizing");
+        const x0 = e.clientX, w0 = kbw[key];
+        const kbWidth = $("#kb").clientWidth;
+        h.onpointermove = (ev) => {
+          let w = Math.max(KBW_MIN[key], Math.min(KBW_MAX[key], w0 + ev.clientX - x0));
+          const other = key === "tree" ? kbw.list : kbw.tree;
+          w = Math.min(w, kbWidth - other - 320);   // 右边内容至少留 320px
+          kbw[key] = Math.round(w); kbApply();
+        };
+        h.onpointerup = () => { h.onpointermove = null; h.classList.remove("on"); document.body.classList.remove("resizing"); try { localStorage.setItem("tj.kbw", JSON.stringify(kbw)); } catch (e) { /* 忽略 */ } };
+      };
+    });
+  }
+
   // ------------------------------------------------------------ 会议档案（2026-11-25 前叫“知识库”）
   async function renderKb() {
-    app.innerHTML = `<div class="kb" id="kb"><aside class="col tree" id="tree"></aside><section class="col list" id="list"></section><section class="col preview" id="preview"></section></div>`;
+    app.innerHTML = `<div class="kb" id="kb"><aside class="col tree" id="tree"></aside><section class="col list" id="list"></section><section class="col preview" id="preview"></section>
+      <div class="kb-rs" data-rs="tree" title="拖动调宽窄，双击恢复"></div><div class="kb-rs" data-rs="list" title="拖动调宽窄，双击恢复"></div></div>`;
+    kbResizers();
     await loadTree();
     if (S.q) await doSearch(S.q, true);
     else if (!S.sel.folder && !S.sel.pending && S.tree.folders.length) await select(S.tree.folders[0].name, "");
