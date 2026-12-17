@@ -1043,11 +1043,13 @@
     if (r.items.some((b) => b.status === "running")) pollTimer = setTimeout(loadBatches, 2000);
   }
 
+  // 中台传过来的业务部门是英文代号，这里换成中文（和中台 server/src/depts.ts 的 BIZ_DEPTS 一致）
+  const ZT_DEPT = { market: "市场", rd: "研发", sales: "销售", design: "设计", it: "行政", management: "企管", board: "董事局", company: "公司级" };
   async function admMembers() {
     const el = $("#adm");
     el.innerHTML = `<div class="card"><h3>人员权限</h3>
       <p class="desc">谁能打开这个应用，在<b>企业中台</b>里设置（应用的可见范围：董事局 + 你指定的部门负责人）。打开以后能看什么按下面的规则：<br>
-      · 中台「组织」里映射为<b>董事局</b>的人：全部可见<br>· 其他人：只看「研发市场销售」<br>· 需要例外时，在这里单独改。名单是打开过本应用的人。</p><div id="mem" class="muted">加载中…</div></div>
+      · 中台「组织」里映射为<b>董事局</b>的人：全部可见<br>· 其他人：只看「研发市场销售」<br>· 需要例外时，在这里单独改。名单里只有<b>打开过</b>本应用的人，还没打开过的同事要等他第一次打开后才会出现。</p><div id="mem" class="muted">加载中…</div></div>
       <div class="card"><h3>会议原文谁能看</h3><p class="desc">会议原文（逐字稿）里常有对同事的评价、气话和私事，被不该看的人看到可能伤害员工。看不到原文的人：会议里只有摘要和待办，导出 Word 不带原文，搜索不搜原文，提问也不用原文（只用摘要和会议材料）。驾驶舱、周报月报本来就只用整理后的结论，不受影响。</p>
       <div id="trScope" class="muted">加载中…</div></div>`;
     api("api/admin/transcript-scope").then((r) => {
@@ -1058,7 +1060,7 @@
     }).catch((e) => { $("#trScope").textContent = e.message; });
     const draw = (r) => {
       $("#mem").innerHTML = `<table class="grid"><tr><th>姓名</th><th>中台部门</th><th>现在能看</th><th>单独设置</th><th>最近打开</th></tr>${r.items.map((m) => `<tr>
-        <td>${esc(m.name)}${m.user_id === S.me.id ? ` <span class="tag">我</span>` : ""}</td><td>${esc(m.dept === "board" ? "董事局" : m.dept || "—")}</td>
+        <td>${esc(m.name)}${m.user_id === S.me.id ? ` <span class="tag">我</span>` : ""}</td><td>${esc(ZT_DEPT[m.dept] || m.dept || "—")}</td>
         <td>${esc(m.effective_label)}</td>
         <td><select class="role" data-uid="${esc(m.user_id)}"><option value="">按部门自动</option>${Object.entries(r.roles).map(([k, n]) => `<option value="${k}" ${m.role === k ? "selected" : ""}>${n}</option>`).join("")}</select></td>
         <td class="muted">${esc(m.last_seen || "")}</td></tr>`).join("")}</table>`;
