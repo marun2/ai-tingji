@@ -447,9 +447,58 @@ def _ask(u, data):
         raise HTTPException(400, str(e))
 
 
+# 提问改成“后台算 + 前端轮询”（2026-12-16）：一次提问要两次调大模型，慢的时候超过两分钟，
+# 中台转发请求最多等 120 秒，超时就报“请求失败（502）”。现在提交后立刻返回任务号，前端每隔一两秒来取结果
+_ASK_JOBS: dict[str, dict] = {}
+_ASK_LOCK = __import__("threading").Lock()
+
+
+def _ask_start(u, data):
+    import threading
+    import time
+    import uuid
+    q = str(data.get("question") or "").strip()
+    if not q:
+        raise HTTPException(400, "请输入问题")
+    access.require(u)
+    with _ASK_LOCK:
+        now_t = time.time()
+        for k in [k for k, j in _ASK_JOBS.items() if now_t - j["t"] > 900]:   # 15 分钟前的结果清掉
+            _ASK_JOBS.pop(k, None)
+        if sum(1 for j in _ASK_JOBS.values() if j["uid"] == u["id"] and j["status"] == "running") >= 2:
+            raise HTTPException(429, "上一个问题还在回答，请稍等")
+        jid = uuid.uuid4().hex
+        _ASK_JOBS[jid] = {"uid": u["id"], "status": "running", "t": now_t}
+
+    def work():
+        try:
+            res = _ask(u, data)
+            _ASK_JOBS[jid].update(status="done", result=res)
+        except HTTPException as e:
+            _ASK_JOBS[jid].update(status="error", error=str(e.detail))
+        except Exception as e:  # noqa: BLE001
+            print("提问出错：", repr(e), flush=True)
+            _ASK_JOBS[jid].update(status="error", error="回答时出错了，请再试一次")
+    threading.Thread(target=work, daemon=True).start()
+    return {"job": jid}
+
+
 async def ask_api(req):
     u = await run(user, req)
-    return ok(await run(_ask, u, await body(req)))
+    return ok(await run(_ask_start, u, await body(req)))
+
+
+async def ask_job(req):
+    u = await run(user, req)
+    import time
+    j = _ASK_JOBS.get(req.path_params["jid"])
+    if not j or j["uid"] != u["id"]:
+        raise HTTPException(404, "找不到这个问题的回答（服务可能刚重启过），请重新问一次")
+    if j["status"] == "running":
+        return ok({"pending": True, "seconds": int(time.time() - j["t"])})
+    if j["status"] == "error":
+        raise HTTPException(400, j["error"])
+    return ok(j["result"])
 
 
 async def ask_rate(req):
@@ -902,6 +951,7 @@ routes = [
     Route("/api/admin/members/{uid:str}", member_set, methods=["PUT"]),
     Route("/api/admin/audit", audit_log),
     Route("/api/ask", ask_api, methods=["POST"]),
+    Route("/api/ask/job/{jid}", ask_job),
     Route("/api/ask/{id:int}/rate", ask_rate, methods=["POST"]),
     Route("/api/admin/asks", asks),
     Route("/api/export", export_api),

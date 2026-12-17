@@ -20,7 +20,7 @@
     const r = await fetch(path, o);
     let data = null;
     try { data = await r.json(); } catch { /* 非 JSON */ }
-    if (!r.ok) throw new Error((data && data.error) || `请求失败（${r.status}）`);
+    if (!r.ok) throw new Error((data && data.error) || ([502, 503, 504].includes(r.status) ? "服务暂时没响应（可能正在更新），请稍等半分钟再试" : `请求失败（${r.status}）`));
     return data;
   }
   function toast(msg, err) {
@@ -370,7 +370,7 @@
     const el = $("#thread"); if (!el) return;
     el.innerHTML = ASK.thread.map((t, i) => {
       let a;
-      if (t.pending) a = `<div class="a pending"><span class="dots"><i></i><i></i><i></i></span>正在翻会议记录…</div>`;
+      if (t.pending) a = `<div class="a pending"><span class="dots"><i></i><i></i><i></i></span><span id="askWait">正在翻会议、整理回答…</span></div>`;
       else if (t.error) a = `<div class="a"><div class="notice warn">${esc(t.error)}</div></div>`;
       else {
         let cited = t.sources.filter((s) => s.cited);
@@ -394,7 +394,22 @@
     const turn = { q, pending: true }; ASK.thread.push(turn);
     if (ASK.thread.length === 1) renderAsk(); else { drawThread(); }
     $("#askInput").value = "";
-    try { Object.assign(turn, await api("api/ask", { method: "POST", json: { question: q, folder: ASK.folder, history } }), { pending: false }); }
+    try {
+      // 先提交，再每隔 1.5 秒取一次结果（回答可能要一两分钟，一次请求等太久会被中台断开）
+      const { job } = await api("api/ask", { method: "POST", json: { question: q, folder: ASK.folder, history } });
+      const t0 = Date.now();
+      let res = null, miss = 0;
+      while (!res) {
+        await new Promise((r) => setTimeout(r, 1500));
+        if (Date.now() - t0 > 6 * 60 * 1000) throw new Error("等太久了，大模型可能很忙，请稍后再问一次");
+        let r;
+        try { r = await api("api/ask/job/" + job); miss = 0; }
+        catch (e) { if (/找不到/.test(e.message) || ++miss >= 5) throw e; continue; }   // 网络抖一下不算失败
+        if (r.pending) { turn.wait = r.seconds; const w = $("#askWait"); if (w) w.textContent = r.seconds >= 20 ? `正在翻会议、整理回答…已用 ${r.seconds} 秒` : "正在翻会议、整理回答…"; }
+        else res = r;
+      }
+      Object.assign(turn, res, { pending: false });
+    }
     catch (e) { Object.assign(turn, { pending: false, error: e.message }); }
     ASK.busy = false;
     if (ASK.thread.length === 1) renderAsk(); else drawThread();
