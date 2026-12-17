@@ -60,10 +60,10 @@ def chat(messages: list[dict], model: str | None = None, temperature: float = 0.
         if not re.search(r"/v\d+[a-z]*$", url):
             url += "/v1"   # 只填了域名（如 https://api.jiceapi.com）时补上 /v1
         url += "/chat/completions"
-    payload = json.dumps({"model": model or s["llm_model"], "messages": messages, "temperature": temperature,
-                          "max_tokens": max_tokens, "stream": False}).encode()
     last = None
     for attempt in range(4):
+        payload = json.dumps({"model": model or s["llm_model"], "messages": messages, "temperature": temperature,
+                              "max_tokens": max_tokens, "stream": False}).encode()
         req = urllib.request.Request(url, data=payload, method="POST", headers={
             "Authorization": f"Bearer {s['llm_api_key']}", "Content-Type": "application/json"})
         wait = 3 * (attempt + 1)
@@ -75,6 +75,10 @@ def chat(messages: list[dict], model: str | None = None, temperature: float = 0.
             content = (ch.get("message") or {}).get("content") or ""
             if not content.strip():
                 last = "大模型返回了空内容" + ("（输出长度不够，被截断）" if ch.get("finish_reason") == "length" else "")
+                if ch.get("finish_reason") == "length":
+                    # 有的模型先“思考”再回答，思考把额度用完了就没有正文：把额度加倍马上重试（2026-12-16 董事长提问时遇到）
+                    max_tokens = min(max_tokens * 2, 16000)
+                    continue
             else:
                 if ch.get("finish_reason") == "length":
                     content += "\n[[TRUNCATED]]"

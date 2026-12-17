@@ -42,7 +42,7 @@ def understand(question: str, history: list[dict]) -> dict:
     msg = (f"对话历史：\n{hist}\n\n" if hist else "") + f"问题：{question}"
     try:
         d = llm.parse_json(llm.chat([{"role": "system", "content": UNDERSTAND.replace("{today}", today.isoformat()).replace("{weekday}", "星期" + wd)},
-                                     {"role": "user", "content": msg}], max_tokens=800, timeout=60, task="ask"))
+                                     {"role": "user", "content": msg}], max_tokens=2000, timeout=90, task="ask"))
     except Exception:  # noqa: BLE001 —— 理解失败就按原话检索
         d = {}
     kws = [str(k).strip() for k in d.get("keywords") or [] if str(k).strip()][:8]
@@ -200,7 +200,8 @@ def ask(u: dict, question: str, folder: str = "", history: list[dict] | None = N
         hist = [m for h in (history or [])[-2:] for m in ({"role": "user", "content": h.get("q", "")[:300]}, {"role": "assistant", "content": h.get("a", "")[:600]})]
         answer = llm.chat([{"role": "system", "content": ANSWER}, *hist,
                            {"role": "user", "content": f"【会议资料】\n{material}\n\n【问题】{q['rewrite'] or question}"}],
-                          max_tokens=1500, timeout=120, temperature=0.2, task="ask")
+                          max_tokens=5000, timeout=240, temperature=0.2, task="ask")
+    answer = answer.replace("\n[[TRUNCATED]]", "\n\n（回答太长，后面一部分没写完；可以把问题问得具体一些，比如限定部门或客户）")
     used = {int(n) for n in re.findall(r"\[(\d{1,2})\]", answer)}
     # 前端只需要被引用的出处（列举模式全给）；资料原文截短
     shown = [dict(s, text=s["text"][:300], cited=(s["n"] in used)) for s in sources]
