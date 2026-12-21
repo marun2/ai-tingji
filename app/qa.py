@@ -198,7 +198,9 @@ def ask(u: dict, question: str, folder: str = "", history: list[dict] | None = N
         kname = lambda s: "会议材料 第 %s 页" % s.get("page") if s["kind"] == "material" else ("摘要" if s["kind"] == "summary" else "原文")  # noqa: E731
         material = "\n\n".join(f"[{s['n']}]《{s['title']}》{s['date']}（{kname(s)}）\n{s['text']}" for s in sources)
         hist = [m for h in (history or [])[-2:] for m in ({"role": "user", "content": h.get("q", "")[:300]}, {"role": "assistant", "content": h.get("a", "")[:600]})]
-        answer = llm.chat([{"role": "system", "content": ANSWER}, *hist,
+        td, wd = _today()
+        sysmsg = ANSWER + f"\n- 今天是 {td.isoformat()}（星期{wd}）。问到今天的日期、距离某天还有几天这类问题可以直接回答；算“上周”“本月”等也以此为准"
+        answer = llm.chat([{"role": "system", "content": sysmsg}, *hist,
                            {"role": "user", "content": f"【会议资料】\n{material}\n\n【问题】{q['rewrite'] or question}"}],
                           max_tokens=5000, timeout=240, temperature=0.2, task="ask")
     answer = answer.replace("\n[[TRUNCATED]]", "\n\n（回答太长，后面一部分没写完；可以把问题问得具体一些，比如限定部门或客户）")
