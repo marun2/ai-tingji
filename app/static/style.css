@@ -699,7 +699,7 @@ select.role, .form-row input { border-color: var(--line-strong); border-radius: 
 /* 会议档案三栏可拖动调宽（2026-12-17） */
 .kb { position: relative; }
 @media (min-width: 801px) {
-  .kb { grid-template-columns: var(--kb-tree, 250px) var(--kb-list, 380px) minmax(320px, 1fr) !important; }
+  #kb.kb { grid-template-columns: var(--kb-tree, 250px) var(--kb-list, 380px) minmax(320px, 1fr) !important; }   /* 只管会议档案；周报月报也用 .kb 外框，别影响它 */
 }
 .kb-rs { position: absolute; top: 0; bottom: 0; width: 7px; cursor: col-resize; z-index: 6; touch-action: none; }
 .kb-rs::after { content: ""; position: absolute; left: 3px; top: 0; bottom: 0; width: 1px; background: transparent; transition: background .15s; }
@@ -707,3 +707,4 @@ select.role, .form-row input { border-color: var(--line-strong); border-radius: 
 body.resizing { cursor: col-resize; user-select: none; }
 body.resizing iframe, body.resizing img { pointer-events: none; }
 @media (max-width: 800px) { .kb-rs { display: none; } }
+a.btn { text-decoration: none; }

@@ -989,7 +989,7 @@
           <a class="btn sm" href="api/reports/${r.id}/docx">导出 Word</a><button class="btn sm" id="repCopy">复制文字</button></div></div>
       <div class="rep-kpis">${kpi(n.meetings, "场会议", pv.meetings)}${kpi(n.decisions, "项决议", pv.decisions)}${kpi(n.risks, "条风险问题", pv.risks)}${r.scope === "all" ? kpi(n.depts, "个部门", pv.depts) : kpi(n.metrics, "个经营数字", pv.metrics)}
         <div class="rk-note">和上一期（${dshort(pv.start)} ~ ${dshort(pv.end)}）比</div></div>
-      ${n.extracted < n.meetings ? `<div class="flag warn rep-warn">这一期有 ${n.meetings - n.extracted} 场会还没整理信息，报告里没有包含它们</div>` : ""}
+      ${(st.meetings || 0) < n.meetings ? `<div class="flag warn rep-warn">这份报告生成时这一期只导入了 ${st.meetings || 0} 场会，后来又导入了 ${n.meetings - (st.meetings || 0)} 场，报告内容不全${REP.list.can_generate ? `　<a class="lk" id="repRegen">重新生成这一期</a>` : ""}</div>` : n.extracted < n.meetings ? `<div class="flag warn rep-warn">这一期有 ${n.meetings - n.extracted} 场会还没整理信息，报告里没有包含它们</div>` : ""}
       <div class="rep-grid"><article class="md rep-body2" id="repBody">${body}
         ${order.length ? `<h2 class="refs-h">引用的会议</h2><ol class="refs">${order.map((k) => `<li data-m="${k}"><span>${dshort(r.refs[k].date)}</span>${esc(r.refs[k].title)}</li>`).join("")}</ol>` : ""}
         <p class="muted rep-foot">经营数字来自会议发言，未经财务核实。点上标数字或下面的会议可以看原会议。</p></article>
@@ -1003,6 +1003,11 @@
     $("#repToc").innerHTML = hs.length ? `<div class="rr-h">目录</div>` + hs.map((h, i) => { h.id = "rs" + i; return `<a data-t="rs${i}">${esc(h.textContent.replace(/^[一二三四五六七八九十]+、/, ""))}</a>`; }).join("") : "";
     $$("#repToc a").forEach((a) => a.onclick = () => document.getElementById(a.dataset.t).scrollIntoView({ behavior: "smooth", block: "start" }));
     $$("[data-v]", el).forEach((b) => b.onclick = () => openReport(+b.dataset.v));
+    const rg = $("#repRegen"); if (rg) rg.onclick = async () => {
+      if (!(await ask(`重新生成「${r.label}」？`, `会用现在已导入的 ${n.meetings} 场会重写这一期（两个版本都会更新），并再消耗一次大模型用量。`, "重新生成"))) return;
+      try { await api("api/reports/generate", { method: "POST", json: { kind: r.kind, start: r.period_start, end: r.period_end } }); toast(`开始重新生成「${r.label}」，大约一两分钟`); renderReports().then(refreshJob); }
+      catch (e) { toast(e.message, true); }
+    };
     $$(".cite2, .refs li", el).forEach((c) => c.onclick = () => openMeetingModal(+c.dataset.m));
     $("#repCopy").onclick = async () => { try { await navigator.clipboard.writeText(`${r.label}${r.kind === "week" ? "经营周报" : "经营月报"}（${r.period_start} ~ ${r.period_end}）\n\n` + (r.content || "").replace(/\s*\[M\d+\]/g, "")); toast("已复制，可以直接粘贴到飞书"); } catch (e) { toast("复制失败，请用导出 Word", true); } };
   }
