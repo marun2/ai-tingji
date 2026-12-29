@@ -61,6 +61,7 @@ PREFER = [r"^deepseek-v\d.*flash", r"^deepseek-chat$", r"^deepseek-v\d", r"^deep
           r"^glm-4", r"^doubao.*(pro|seed)", r"^kimi|^moonshot", r"^gpt-4o-mini|^gpt-4\.1-mini|^gpt-5-mini", r"^gemini.*flash"]
 NOT_CHAT = re.compile(r"embed|image|img|vision-only|tts|audio|whisper|speech|rerank|video|dall|sora|ocr|moderation|search", re.I)
 GONE = re.compile(r"无可用资源|无可用渠道|更换模型|model_not_found|does not exist|not supported|已下架|not found|no available", re.I)
+SAFETY = re.compile(r"safety|content[_ ]?(filter|policy)|moderation|sensitive|inappropriate|安全|审核|敏感|违规", re.I)
 STICK = 30 * 60          # 换到备用模型后，接下来半小时先用它，不再每次都撞一下主模型
 _SWITCH: dict = {}
 _MODELS: dict = {}       # 中转站模型列表缓存 {"at": 时间, "ids": [...]}
@@ -129,6 +130,7 @@ def chat(messages: list[dict], model: str | None = None, temperature: float = 0.
     errors = []
     for mi, m in enumerate(candidates(s, first)[:5]):
         last, gone = None, False
+        safety_only = bool(errors) and all("安全审核" in x for x in errors)
         for attempt in range(3 if mi == 0 else 2):
             payload = json.dumps({"model": m, "messages": messages, "temperature": temperature,
                                   "max_tokens": max_tokens, "stream": False}).encode()
@@ -151,7 +153,7 @@ def chat(messages: list[dict], model: str | None = None, temperature: float = 0.
                     if ch.get("finish_reason") == "length":
                         content += "\n[[TRUNCATED]]"
                     LAST_MODEL.update({"name": m, "at": time.strftime("%Y-%m-%d %H:%M")})
-                    if m != first:
+                    if m != first and not safety_only:
                         print(f"大模型 {first} 不可用，这次改用 {m}", flush=True)
                         _SWITCH.update({"from": first, "to": m, "until": time.time() + STICK,
                                         "since": _SWITCH.get("since") if _SWITCH.get("to") == m and _SWITCH.get("until", 0) > time.time() else time.strftime("%Y-%m-%d %H:%M")})
@@ -161,6 +163,10 @@ def chat(messages: list[dict], model: str | None = None, temperature: float = 0.
             except urllib.error.HTTPError as e:
                 body = e.read().decode("utf-8", "replace")[:300]
                 last = f"大模型接口返回 {e.code}：{body}"
+                if SAFETY.search(body):
+                    last = f"内容被中转站的安全审核拦下（{e.code}）：{body}"
+                    gone = True
+                    break                  # 有的模型审核松一些：换下一个试试（2026-12-29，12 场会被拦）
                 if e.code in (401, 402, 403):
                     raise LLMError(last)   # 密钥 / 余额问题，换模型也没用
                 if e.code in (404, 503) or GONE.search(body):
@@ -181,6 +187,8 @@ def chat(messages: list[dict], model: str | None = None, temperature: float = 0.
         if not gone and mi == 0 and last and "连接大模型失败" in last:
             break                          # 连不上中转站，换模型也一样
     if len(errors) > 1:
+        if all("安全审核" in x for x in errors):
+            raise LLMError("内容被中转站的安全审核拦下，换了 " + "、".join(e.split("：", 1)[0] for e in errors) + " 都一样")
         raise LLMError("试了 " + "、".join(e.split("：", 1)[0] for e in errors) + " 都不行。" + errors[0])
     raise LLMError((errors[0].split("：", 1)[1] if errors else "") or "大模型调用失败")
 

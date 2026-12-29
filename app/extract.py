@@ -149,7 +149,7 @@ def _run(ids: list[int], by: str):
                 st["fail"] += 1
                 reasons[_reason(e)] += 1
                 examples.setdefault(_reason(e), str(e)[:200])
-                if _reason(e) in ("中转站余额或额度不足", "密钥无效或没有权限"):
+                if _reason(e) in ("中转站余额或额度不足", "密钥无效或没有权限"):   # 安全审核拦下的只跳过这一场，不停
                     stop["why"] = _reason(e)
                 print(f"抽取失败 #{mid}：{e}", flush=True)
             with lk:
@@ -174,6 +174,8 @@ def _reason(e: Exception) -> str:
         return "中转站余额或额度不足"
     if "429" in m:
         return "请求太频繁，被中转站限流"
+    if "安全审核" in m or re.search(r"safety checks|content[_ ]?filter|moderation", m, re.I):
+        return "内容被中转站的安全审核拦下（会议里有敏感字眼，不是密钥问题）"
     if re.search(r"无可用资源|更换模型|都不行", m):
         return "模型暂时没有可用资源（主模型和备用模型都试过）"
     if re.search(r"返回 5\d\d", m):
