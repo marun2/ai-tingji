@@ -94,7 +94,10 @@ def state() -> dict:
     st = json.loads(row["v"]) if row and row["v"] else {}
     total = db.q1("SELECT COUNT(*) AS n FROM meeting WHERE status <> 'empty'")["n"]
     done = db.q1("SELECT COUNT(*) AS n FROM meeting WHERE status <> 'empty' AND extracted_at IS NOT NULL")["n"]
-    return {**st, "all": total, "extracted": done}
+    pend = db.q("SELECT id, title, start_time FROM meeting WHERE status <> 'empty' AND extracted_at IS NULL "
+                "ORDER BY start_time DESC LIMIT 30") if total - done <= 50 else []   # 没抽成功的会，管理员可点开看（2026-12-29 用户问被拦的是哪些）
+    return {**st, "all": total, "extracted": done,
+            "pending": [{"id": r["id"], "title": r["title"] or "（无标题）", "date": str(r["start_time"] or "")[:10]} for r in pend]}
 
 
 def _set(d: dict):

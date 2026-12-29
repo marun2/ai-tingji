@@ -1333,7 +1333,9 @@
     else if (st.error) h += ` · <span class="tag bad">中断</span> ${esc(st.error)}`;
     else if (st.finished) h += ` · 上次完成：${esc(st.finished)}${st.fail ? `，失败 ${st.fail} 场（再点“补全抽取”会重试）` : ""}`;
     if ((st.errors || []).length) h += `<div style="margin-top:8px;font-size:12.5px">失败原因：${st.errors.map((e) => `<div title="${esc(e.example)}">· ${esc(e.reason)} <b>${e.count}</b> 场 <span class="muted">${esc(e.example.slice(0, 80))}</span></div>`).join("")}</div>`;
+    if (!st.running && (st.pending || []).length) h += `<div style="margin-top:8px;font-size:12.5px">还没抽成功的会（点开看内容）：${st.pending.map((p) => `<div><a href="javascript:void 0" class="exP" data-m="${p.id}">${esc(p.title)}</a> <span class="muted">${esc(p.date)}</span></div>`).join("")}</div>`;
     el.innerHTML = h;
+    $$(".exP", el).forEach((a) => a.onclick = () => openMeetingModal(+a.dataset.m));
     if (st.running && S.adminTab === "model" && S.view === "admin") exTimer = setTimeout(pollEx, 3000);
   }
   let embTimer = null;
