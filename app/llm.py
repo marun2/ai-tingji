@@ -26,6 +26,7 @@ def public_settings() -> dict:
     return {"llm_base_url": s["llm_base_url"], "llm_model": s["llm_model"], "llm_model_classify": s["llm_model_classify"],
             "llm_model_backup": s["llm_model_backup"],
             "switched": ({"from": sw["from"], "to": sw["to"], "since": sw["since"]} if sw else None),
+            "active": (sw["to"] if sw else s["llm_model"]), "last_used": LAST_MODEL.get("at", ""),
             "has_key": bool(key), "key_hint": (key[:3] + "…" + key[-4:]) if len(key) > 8 else ("已填写" if key else "")}
 
 
@@ -149,7 +150,7 @@ def chat(messages: list[dict], model: str | None = None, temperature: float = 0.
                 else:
                     if ch.get("finish_reason") == "length":
                         content += "\n[[TRUNCATED]]"
-                    LAST_MODEL["name"] = m
+                    LAST_MODEL.update({"name": m, "at": time.strftime("%Y-%m-%d %H:%M")})
                     if m != first:
                         print(f"大模型 {first} 不可用，这次改用 {m}", flush=True)
                         _SWITCH.update({"from": first, "to": m, "until": time.time() + STICK,
