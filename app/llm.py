@@ -10,11 +10,11 @@ import urllib.request
 
 from . import db, rules
 
-KEYS = ("llm_base_url", "llm_api_key", "llm_model", "llm_model_classify")
+KEYS = ("llm_base_url", "llm_api_key", "llm_model", "llm_model_classify", "llm_model_backup")
 
 
 def settings() -> dict:
-    rows = db.q("SELECT k, v FROM setting WHERE k IN (?, ?, ?, ?)", KEYS)
+    rows = db.q("SELECT k, v FROM setting WHERE k IN (?, ?, ?, ?, ?)", KEYS)
     s = {r["k"]: r["v"] or "" for r in rows}
     return {k: s.get(k, "") for k in KEYS}
 
@@ -22,7 +22,10 @@ def settings() -> dict:
 def public_settings() -> dict:
     s = settings()
     key = s["llm_api_key"]
+    sw = _SWITCH if _SWITCH.get("until", 0) > time.time() else {}
     return {"llm_base_url": s["llm_base_url"], "llm_model": s["llm_model"], "llm_model_classify": s["llm_model_classify"],
+            "llm_model_backup": s["llm_model_backup"],
+            "switched": ({"from": sw["from"], "to": sw["to"], "since": sw["since"]} if sw else None),
             "has_key": bool(key), "key_hint": (key[:3] + "…" + key[-4:]) if len(key) > 8 else ("已填写" if key else "")}
 
 
@@ -51,53 +54,134 @@ class LLMError(Exception):
     pass
 
 
+# ---- 模型自动换：主模型在中转站“暂时无可用资源”/下架时，自动改用备用模型（2026-12-29 用户要求“可以自己选可以的大模型吗”）----
+# 备用模型：管理页可填（逗号分隔，按顺序试）；不填就从中转站的模型列表里按下面的顺序自动挑。
+PREFER = [r"^deepseek-v\d.*flash", r"^deepseek-chat$", r"^deepseek-v\d", r"^deepseek", r"^qwen.*(plus|max|turbo)", r"^qwen3?",
+          r"^glm-4", r"^doubao.*(pro|seed)", r"^kimi|^moonshot", r"^gpt-4o-mini|^gpt-4\.1-mini|^gpt-5-mini", r"^gemini.*flash"]
+NOT_CHAT = re.compile(r"embed|image|img|vision-only|tts|audio|whisper|speech|rerank|video|dall|sora|ocr|moderation|search", re.I)
+GONE = re.compile(r"无可用资源|无可用渠道|更换模型|model_not_found|does not exist|not supported|已下架|not found|no available", re.I)
+STICK = 30 * 60          # 换到备用模型后，接下来半小时先用它，不再每次都撞一下主模型
+_SWITCH: dict = {}
+_MODELS: dict = {}       # 中转站模型列表缓存 {"at": 时间, "ids": [...]}
+LAST_MODEL = {"name": ""}
+
+
+def _base(s) -> str:
+    url = s["llm_base_url"].rstrip("/")
+    if url.endswith("/chat/completions"):
+        url = url[: -len("/chat/completions")]
+    if not re.search(r"/v\d+[a-z]*$", url):
+        url += "/v1"   # 只填了域名（如 https://api.jiceapi.com）时补上 /v1
+    return url
+
+
+def list_models(s=None) -> list[str]:
+    """中转站这个密钥能用的模型（查不到就返回空），缓存 1 小时"""
+    s = s or settings()
+    if _MODELS.get("at", 0) > time.time() - 3600:
+        return _MODELS["ids"]
+    ids = []
+    try:
+        req = urllib.request.Request(_base(s) + "/models", headers={"Authorization": f"Bearer {s['llm_api_key']}"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            ids = [str(x.get("id")) for x in (json.loads(r.read().decode("utf-8")).get("data") or []) if x.get("id")]
+    except Exception as e:  # noqa: BLE001
+        print("查中转站模型列表失败：", e, flush=True)
+    _MODELS.update({"at": time.time(), "ids": ids})
+    return ids
+
+
+def auto_backups(s, skip: set) -> list[str]:
+    ids = [i for i in list_models(s) if i not in skip and not NOT_CHAT.search(i)]
+    out = []
+    for pat in PREFER:
+        for i in sorted(ids, key=len):
+            if re.search(pat, i, re.I) and i not in out:
+                out.append(i)
+    return out[:4]
+
+
+def candidates(s, first: str) -> list[str]:
+    main = s["llm_model"]
+    lst = [first]
+    sw = _SWITCH if _SWITCH.get("until", 0) > time.time() else None
+    if sw and first == sw["from"]:
+        lst = [sw["to"], first]
+    backs = [x.strip() for x in re.split(r"[,，\s]+", s.get("llm_model_backup") or "") if x.strip()]
+    lst += backs + [main]
+    if not backs:
+        lst += auto_backups(s, set(lst))
+    seen, out = set(), []
+    for m in lst:
+        if m and m not in seen:
+            seen.add(m)
+            out.append(m)
+    return out
+
+
 def chat(messages: list[dict], model: str | None = None, temperature: float = 0.2, max_tokens: int = 1200, timeout: int = 120, task: str = "other") -> str:
     s = settings()
     if not (s["llm_base_url"] and s["llm_api_key"] and s["llm_model"]):
         raise LLMError("还没有配置大模型（管理 → 模型设置）")
-    url = s["llm_base_url"].rstrip("/")
-    if not url.endswith("/chat/completions"):
-        if not re.search(r"/v\d+[a-z]*$", url):
-            url += "/v1"   # 只填了域名（如 https://api.jiceapi.com）时补上 /v1
-        url += "/chat/completions"
-    last = None
-    for attempt in range(4):
-        payload = json.dumps({"model": model or s["llm_model"], "messages": messages, "temperature": temperature,
-                              "max_tokens": max_tokens, "stream": False}).encode()
-        req = urllib.request.Request(url, data=payload, method="POST", headers={
-            "Authorization": f"Bearer {s['llm_api_key']}", "Content-Type": "application/json"})
-        wait = 3 * (attempt + 1)
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                data = json.loads(r.read().decode("utf-8"))
-            _record(task, data.get("usage") or {}, messages, data)
-            ch = (data.get("choices") or [{}])[0]
-            content = (ch.get("message") or {}).get("content") or ""
-            if not content.strip():
-                last = "大模型返回了空内容" + ("（输出长度不够，被截断）" if ch.get("finish_reason") == "length" else "")
-                if ch.get("finish_reason") == "length":
-                    # 有的模型先“思考”再回答，思考把额度用完了就没有正文：把额度加倍马上重试（2026-12-16 董事长提问时遇到）
-                    max_tokens = min(max_tokens * 2, 16000)
-                    continue
-            else:
-                if ch.get("finish_reason") == "length":
-                    content += "\n[[TRUNCATED]]"
-                return content
-        except urllib.error.HTTPError as e:
-            body = e.read().decode("utf-8", "replace")[:300]
-            last = f"大模型接口返回 {e.code}：{body}"
-            if e.code in (400, 401, 403, 404):
-                break  # 配置问题，重试也没用
-            if e.code == 429 or e.code >= 500:          # 太频繁 / 中转站忙：等久一点
-                try:
-                    wait = max(wait, min(60, int(e.headers.get("Retry-After") or 0)))
-                except (TypeError, ValueError):
-                    pass
-                wait = max(wait, 10 * (attempt + 1))
-        except Exception as e:  # noqa: BLE001
-            last = f"连接大模型失败：{e}"
-        time.sleep(wait)
-    raise LLMError(last or "大模型调用失败")
+    url = _base(s) + "/chat/completions"
+    first = model or s["llm_model"]
+    errors = []
+    for mi, m in enumerate(candidates(s, first)[:5]):
+        last, gone = None, False
+        for attempt in range(3 if mi == 0 else 2):
+            payload = json.dumps({"model": m, "messages": messages, "temperature": temperature,
+                                  "max_tokens": max_tokens, "stream": False}).encode()
+            req = urllib.request.Request(url, data=payload, method="POST", headers={
+                "Authorization": f"Bearer {s['llm_api_key']}", "Content-Type": "application/json"})
+            wait = 3 * (attempt + 1)
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as r:
+                    data = json.loads(r.read().decode("utf-8"))
+                _record(task, data.get("usage") or {}, messages, data)
+                ch = (data.get("choices") or [{}])[0]
+                content = (ch.get("message") or {}).get("content") or ""
+                if not content.strip():
+                    last = "大模型返回了空内容" + ("（输出长度不够，被截断）" if ch.get("finish_reason") == "length" else "")
+                    if ch.get("finish_reason") == "length":
+                        # 有的模型先“思考”再回答，思考把额度用完了就没有正文：把额度加倍马上重试（2026-12-16 董事长提问时遇到）
+                        max_tokens = min(max_tokens * 2, 16000)
+                        continue
+                else:
+                    if ch.get("finish_reason") == "length":
+                        content += "\n[[TRUNCATED]]"
+                    LAST_MODEL["name"] = m
+                    if m != first:
+                        print(f"大模型 {first} 不可用，这次改用 {m}", flush=True)
+                        _SWITCH.update({"from": first, "to": m, "until": time.time() + STICK,
+                                        "since": _SWITCH.get("since") if _SWITCH.get("to") == m and _SWITCH.get("until", 0) > time.time() else time.strftime("%Y-%m-%d %H:%M")})
+                    elif _SWITCH.get("from") == first:
+                        _SWITCH.clear()   # 主模型恢复了
+                    return content
+            except urllib.error.HTTPError as e:
+                body = e.read().decode("utf-8", "replace")[:300]
+                last = f"大模型接口返回 {e.code}：{body}"
+                if e.code in (401, 402, 403):
+                    raise LLMError(last)   # 密钥 / 余额问题，换模型也没用
+                if e.code in (404, 503) or GONE.search(body):
+                    gone = True
+                    break                  # 这个模型现在用不了：直接换下一个
+                if e.code == 400:
+                    break
+                if e.code == 429 or e.code >= 500:          # 太频繁 / 中转站忙：等久一点
+                    try:
+                        wait = max(wait, min(60, int(e.headers.get("Retry-After") or 0)))
+                    except (TypeError, ValueError):
+                        pass
+                    wait = max(wait, 10 * (attempt + 1))
+            except Exception as e:  # noqa: BLE001
+                last = f"连接大模型失败：{e}"
+            time.sleep(wait)
+        errors.append(f"{m}：{last}")
+        if not gone and mi == 0 and last and "连接大模型失败" in last:
+            break                          # 连不上中转站，换模型也一样
+    if len(errors) > 1:
+        raise LLMError("试了 " + "、".join(e.split("：", 1)[0] for e in errors) + " 都不行。" + errors[0])
+    raise LLMError((errors[0].split("：", 1)[1] if errors else "") or "大模型调用失败")
 
 
 def _record(task: str, usage: dict, messages: list[dict], data: dict):
@@ -233,5 +317,8 @@ def classify(title: str, creator: str, keywords: str, summary: str, rule_guess: 
 
 def test() -> dict:
     t = time.time()
+    _MODELS.clear()
     out = chat([{"role": "user", "content": "只回复两个字：收到"}], max_tokens=10, timeout=30, task="test")
-    return {"ok": True, "reply": out.strip()[:50], "seconds": round(time.time() - t, 1)}
+    used = LAST_MODEL["name"]
+    return {"ok": True, "reply": out.strip()[:50], "seconds": round(time.time() - t, 1),
+            "model": used, "switched": used != settings()["llm_model"]}

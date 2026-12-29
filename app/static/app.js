@@ -1120,6 +1120,8 @@
       <div class="form-row"><label>模型</label><input id="mModel" value="${esc(L.llm_model)}" placeholder="例如 deepseek-v4-flash"></div>
       <div class="form-row"><label>密钥</label><input id="mKey" type="password" placeholder="${L.has_key ? "已填写（" + esc(L.key_hint) + "），留空表示不修改" : "sk-…"}"></div>
       <div class="form-row"><label>分类用的模型</label><input id="mCls" value="${esc(L.llm_model_classify)}" placeholder="留空 = 和上面一样"></div>
+      <div class="form-row"><label>备用模型</label><input id="mBak" value="${esc(L.llm_model_backup || "")}" placeholder="留空 = 自动从这个接口能用的模型里挑（推荐）"></div>
+      <div class="form-row"><label></label><div class="muted" style="font-size:13px">上面的模型暂时没资源或下架时，自动换成备用模型接着跑，半小时后再试回原来的。${L.switched ? `<br><b style="color:#b45309">现在 ${esc(L.switched.from)} 没资源，自 ${esc(L.switched.since)} 起临时改用 ${esc(L.switched.to)}。</b>` : ""}</div></div>
       <div class="form-row"><label></label><div style="display:flex;gap:8px"><button class="btn primary" id="mSave">保存</button><button class="btn" id="mTest">测试连接</button><span id="mRes" class="muted" style="align-self:center"></span></div></div></div>
       <div class="card"><h3>本地向量模型（检索用）</h3>
       <p class="desc">在服务器上把会议内容转成向量，提问时按意思找相关段落，内容不出服务器。第一次启动会自动下载模型（约 100MB），然后在后台把所有会议过一遍，大约要几十分钟；期间提问照常能用（先只用关键词）。</p>
@@ -1140,12 +1142,12 @@
       <p class="desc">按现在的规则和大模型，把所有会议重新分一遍（手动调整过的不动）。配好大模型以后、或者改了上面的设置以后用。</p>
       <div id="rcState" class="muted" style="margin-bottom:10px"></div><button class="btn primary" id="rcGo">开始重新分类</button></div>`;
     $("#mSave").onclick = async () => {
-      try { await api("api/admin/settings", { method: "PUT", json: { llm: { llm_base_url: $("#mUrl").value, llm_model: $("#mModel").value, llm_api_key: $("#mKey").value, llm_model_classify: $("#mCls").value } } }); toast("已保存"); admModel(); }
+      try { await api("api/admin/settings", { method: "PUT", json: { llm: { llm_base_url: $("#mUrl").value, llm_model: $("#mModel").value, llm_api_key: $("#mKey").value, llm_model_classify: $("#mCls").value, llm_model_backup: $("#mBak").value } } }); toast("已保存"); admModel(); }
       catch (e) { toast(e.message, true); }
     };
     $("#mTest").onclick = async () => {
       $("#mRes").textContent = "测试中…";
-      try { const t = await api("api/admin/llm-test", { method: "POST" }); $("#mRes").textContent = t.ok ? `连接成功（${t.seconds} 秒）：${t.reply}` : t.error; }
+      try { const t = await api("api/admin/llm-test", { method: "POST" }); $("#mRes").textContent = t.ok ? (t.switched ? `上面的模型现在用不了，已自动改用 ${t.model}，连接成功（${t.seconds} 秒）` : `连接成功（${t.seconds} 秒）：${t.reply}`) : t.error; }
       catch (e) { $("#mRes").textContent = e.message; }
     };
     $("#bsSave").onclick = async () => {

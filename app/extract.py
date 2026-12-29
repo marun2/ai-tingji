@@ -170,10 +170,12 @@ def _run(ids: list[int], by: str):
 def _reason(e: Exception) -> str:
     """把出错信息归成几类，管理页上好看懂"""
     m = str(e)
-    if re.search(r"余额|额度|quota|insufficient|balance|402|欠费", m, re.I):
+    if re.search(r"余额|额度|quota|insufficient|balance|返回 402|欠费", m, re.I):   # 402 要带“返回”，不然 request id 里的数字会误判
         return "中转站余额或额度不足"
     if "429" in m:
         return "请求太频繁，被中转站限流"
+    if re.search(r"无可用资源|更换模型|都不行", m):
+        return "模型暂时没有可用资源（主模型和备用模型都试过）"
     if re.search(r"返回 5\d\d", m):
         return "中转站或模型服务出错（5xx）"
     if re.search(r"返回 40[13]", m):
